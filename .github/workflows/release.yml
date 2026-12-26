@@ -1,0 +1,87 @@
+name: Desktop release
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'Cargo.toml', 'Cargo.lock', 'build-mac.command', '.github/workflows/release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+env:
+  PEREKIN_VERSION: 0.3.${{ github.run_number }}
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset: Perekin-Windows.exe
+          - os: macos-15
+            asset: Perekin-Mac.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.90.0 --profile minimal
+      - run: rustup override set 1.90.0
+      - if: runner.os == 'Windows'
+        run: |
+          cargo test --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/release/perekin.exe Perekin-Windows.exe
+      - if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          PEREKIN_UNIVERSAL=1 bash build-mac.command
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          merge-multiple: true
+      - name: Sign release manifest
+        env:
+          SIGNING_KEY: ${{ secrets.PEREKIN_RELEASE_KEY }}
+        run: |
+          node <<'NODE'
+          const crypto = require('node:crypto');
+          const fs = require('node:fs');
+          const digest = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+          const payload = Buffer.from(JSON.stringify({
+            version: process.env.PEREKIN_VERSION,
+            windows: digest('Perekin-Windows.exe'),
+            mac: digest('Perekin-Mac.zip')
+          }));
+          const key = crypto.createPrivateKey({
+            key: Buffer.from(process.env.SIGNING_KEY,'base64'), format:'der', type:'pkcs8'
+          });
+          const signature = crypto.sign(null, payload, key).toString('base64');
+          fs.writeFileSync('update.json', JSON.stringify({payload:payload.toString('base64'), signature}));
+          NODE
+      - name: Publish both platforms together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$PEREKIN_VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Перекинь $PEREKIN_VERSION" --generate-notes --latest \
+            Perekin-Windows.exe Perekin-Mac.zip update.json

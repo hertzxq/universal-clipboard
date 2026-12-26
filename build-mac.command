@@ -11,12 +11,23 @@ if ! command -v cargo >/dev/null; then
   exit 1
 fi
 export CARGO_TARGET_DIR="$PWD/target"
-cargo test --release --locked
-cargo build --release --locked
+
 app="$PWD/Perekin.app"
 mkdir -p "$app/Contents/MacOS"
-install -m 755 target/release/perekin "$app/Contents/MacOS/perekin"
-cat > "$app/Contents/Info.plist" <<'PLIST'
+version="${PEREKIN_VERSION:-$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)}"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+cargo test --release --locked
+if [[ "${PEREKIN_UNIVERSAL:-0}" == 1 ]]; then
+  for arch in aarch64 x86_64; do
+    cargo build --release --locked --target "$arch-apple-darwin"
+  done
+  lipo -create target/{aarch64,x86_64}-apple-darwin/release/perekin -output "$app/Contents/MacOS/perekin"
+  lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/perekin"
+else
+  cargo build --release --locked
+  install -m 755 target/release/perekin "$app/Contents/MacOS/perekin"
+fi
+cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -24,8 +35,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>local.perekin.desktop</string>
 <key>CFBundleName</key><string>Perekin</string>
 <key>CFBundleDisplayName</key><string>Перекинь</string>
-<key>CFBundleShortVersionString</key><string>0.2.0</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$version</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>Поиск вашего ПК и синхронизация буфера в локальной сети.</string>
@@ -35,4 +46,8 @@ plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify "$app"
 echo "Приложение собрано в $app"
-open "$app"
+if [[ "${PEREKIN_UNIVERSAL:-0}" == 1 ]]; then
+  ditto -c -k --keepParent "$app" Perekin-Mac.zip
+else
+  open "$app"
+fi

@@ -3,6 +3,7 @@ mod link;
 mod store;
 #[cfg(test)]
 mod tests;
+mod update;
 use eframe::egui::{self, Color32, RichText};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -59,6 +60,8 @@ fn load(store: &Store, client: bool) -> Result<Option<Pair>> {
 }
 
 struct App {
+    updater: update::Updater,
+    jobs: usize,
     _lock: File,
     store: Store,
     pair: Option<Pair>,
@@ -108,6 +111,8 @@ impl App {
         let rows = store.list()?;
         let settings = fresh;
         Ok(Self {
+            updater: Default::default(),
+            jobs: 0,
             _lock: lock,
             store,
             pair,
@@ -149,6 +154,7 @@ impl App {
     }
     fn task(&mut self, f: impl FnOnce(&Store) -> Result<()> + Send + 'static) {
         let store = self.store.clone();
+        self.jobs += 1;
         let tx = self.work.clone();
         self.note = "Копирую на диск…".into();
         thread::spawn(move || {
@@ -290,6 +296,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         ctx.request_repaint_after(Duration::from_millis(500));
         while let Ok(note) = self.events.try_recv() {
+            self.jobs = self.jobs.saturating_sub(1);
             self.note = note;
         }
         if self.store.needs_refresh() {
@@ -357,6 +364,12 @@ impl eframe::App for App {
                         }
                     });
                 });
+                let transferring = self.status.lock().unwrap().0.contains('%');
+                self.updater.ui(
+                    ui,
+                    self.settings,
+                    self.jobs > 0 || self.draft.is_some() || transferring,
+                );
                 if self.settings {
                     egui::Frame::new()
                         .fill(Color32::WHITE)
@@ -528,6 +541,10 @@ fn run() -> Result<()> {
     Ok(())
 }
 fn main() {
+    if env::var_os("PEREKIN_RESTART").is_some() {
+        env::remove_var("PEREKIN_RESTART");
+        thread::sleep(Duration::from_millis(1300));
+    }
     if let Err(e) = run() {
         rfd::MessageDialog::new()
             .set_title("Перекинь")

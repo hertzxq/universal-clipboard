@@ -22,7 +22,7 @@ if [[ "${PEREKIN_UNIVERSAL:-0}" == 1 ]]; then
     cargo build --release --locked --target "$arch-apple-darwin"
   done
   lipo -create target/{aarch64,x86_64}-apple-darwin/release/perekin -output "$app/Contents/MacOS/perekin"
-  lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/perekin"
+  lipo "$app/Contents/MacOS/perekin" -verify_arch arm64 x86_64
 else
   cargo test --release --locked
   cargo build --release --locked

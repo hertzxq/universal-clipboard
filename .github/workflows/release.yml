@@ -2,7 +2,7 @@ name: Desktop release
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'Cargo.toml', 'Cargo.lock', 'build-mac.command', '.github/workflows/release.yml']
+    paths: ['src/**', 'packaging/**', 'Cargo.toml', 'Cargo.lock', 'build-mac.command', '.github/workflows/release.yml']
   workflow_dispatch:
 
 permissions:
@@ -23,8 +23,10 @@ jobs:
         include:
           - os: windows-latest
             asset: Perekin-Windows.exe
-          - os: macos-latest
+            installer: Perekin-Setup.exe
+          - os: macos-26-intel
             asset: Perekin-Mac.zip
+            installer: Perekin-Mac.dmg
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -39,14 +41,19 @@ jobs:
           cargo build --release --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item target/release/perekin.exe Perekin-Windows.exe
+          ./packaging/windows.ps1 -Binary ./Perekin-Windows.exe
+          ./packaging/test-setup.ps1
       - if: runner.os == 'macOS'
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           PEREKIN_UNIVERSAL=1 bash build-mac.command
+          bash packaging/mac.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
+          path: |
+            ${{ matrix.asset }}
+            ${{ matrix.installer }}
           if-no-files-found: error
           retention-days: 3
 
@@ -70,7 +77,9 @@ jobs:
           const payload = Buffer.from(JSON.stringify({
             version: process.env.PEREKIN_VERSION,
             windows: digest('Perekin-Windows.exe'),
-            mac: digest('Perekin-Mac.zip')
+            mac: digest('Perekin-Mac.zip'),
+            windowsSetup: digest('Perekin-Setup.exe'),
+            macDmg: digest('Perekin-Mac.dmg')
           }));
           const key = crypto.createPrivateKey({
             key: Buffer.from(process.env.SIGNING_KEY,'base64'), format:'der', type:'pkcs8'
@@ -84,4 +93,4 @@ jobs:
         run: |
           gh release create "v$PEREKIN_VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Перекинь $PEREKIN_VERSION" --generate-notes --latest \
-            Perekin-Windows.exe Perekin-Mac.zip update.json
+            Perekin-Setup.exe Perekin-Mac.dmg Perekin-Windows.exe Perekin-Mac.zip update.json

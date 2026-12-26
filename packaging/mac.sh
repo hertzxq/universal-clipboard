@@ -20,6 +20,10 @@ hdiutil create -quiet -volname Perekin -srcfolder "$stage/image" -fs HFS+ -forma
 hdiutil verify "$stage/Perekin.dmg"
 hdiutil attach -readonly -nobrowse -mountpoint "$stage/check" "$stage/Perekin.dmg"
 mounted=1
+bundle="$stage/check/Perekin.app/Contents"
+test "$(plutil -extract CFBundleIconFile raw "$bundle/Info.plist")" = Perekin.icns
+iconutil -c iconset "$bundle/Resources/Perekin.icns" -o "$stage/restored.iconset"
+test -s "$stage/restored.iconset/icon_512x512@2x.png"
 codesign --verify --strict "$stage/check/Perekin.app"
 test "$(readlink "$stage/check/Applications")" = /Applications
 cmp "$stage/check/Perekin.app/Contents/MacOS/perekin" "$app/Contents/MacOS/perekin"

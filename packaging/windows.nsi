@@ -16,6 +16,8 @@ VIAddVersionKey "FileDescription" "Перекинь — установка дл�
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "hertzxq"
 ShowInstDetails nevershow
+!define MUI_ICON "..\assets\perekin.ico"
+!define MUI_UNICON "..\assets\perekin.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Перекинь ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "Общий буфер для Windows и Mac.$\r$\n$\r$\nПрограмма установится только для вашей учётной записи. Закройте запущенную версию перед установкой.$\r$\n$\r$\nВаша история и связь с Mac сохранятся."

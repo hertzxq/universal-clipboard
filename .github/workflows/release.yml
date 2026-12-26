@@ -2,7 +2,7 @@ name: Desktop release
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'packaging/**', 'Cargo.toml', 'Cargo.lock', 'build-mac.command', '.github/workflows/release.yml']
+    paths: ['src/**', 'assets/**', 'build.rs', 'packaging/**', 'Cargo.toml', 'Cargo.lock', 'build-mac.command', '.github/workflows/release.yml']
   workflow_dispatch:
 
 permissions:

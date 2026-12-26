@@ -516,8 +516,19 @@ impl eframe::App for App {
 }
 fn run() -> Result<()> {
     let app = App::new()?;
+    let icon_bytes: &[u8] = if cfg!(target_os = "macos") {
+        include_bytes!("../assets/mac.png")
+    } else {
+        include_bytes!("../assets/window.png")
+    };
+    let icon = image::load_from_memory(icon_bytes)?.into_rgba8();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(egui::IconData {
+                width: icon.width(),
+                height: icon.height(),
+                rgba: icon.into_raw(),
+            })
             .with_inner_size([770., 700.])
             .with_min_inner_size([590., 480.])
             .with_drag_and_drop(true),

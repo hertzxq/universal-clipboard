@@ -23,7 +23,7 @@ jobs:
         include:
           - os: windows-latest
             asset: Perekin-Windows.exe
-          - os: macos-15
+          - os: macos-latest
             asset: Perekin-Mac.zip
     runs-on: ${{ matrix.os }}
     steps:

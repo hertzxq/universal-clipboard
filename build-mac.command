@@ -16,14 +16,15 @@ app="$PWD/Perekin.app"
 mkdir -p "$app/Contents/MacOS"
 version="${PEREKIN_VERSION:-$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-cargo test --release --locked
 if [[ "${PEREKIN_UNIVERSAL:-0}" == 1 ]]; then
+  cargo test --release --locked --target "$(rustc -vV | awk '/^host:/ {print $2}')"
   for arch in aarch64 x86_64; do
     cargo build --release --locked --target "$arch-apple-darwin"
   done
   lipo -create target/{aarch64,x86_64}-apple-darwin/release/perekin -output "$app/Contents/MacOS/perekin"
   lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/perekin"
 else
+  cargo test --release --locked
   cargo build --release --locked
   install -m 755 target/release/perekin "$app/Contents/MacOS/perekin"
 fi

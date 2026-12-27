@@ -5,8 +5,6 @@
 mod store;
 
 mod updater {
-    include!("../src/update.rs");
-
     pub fn exercise() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let exe = env::current_exe()?;
@@ -19,6 +17,8 @@ mod updater {
             dir,
         })
     }
+
+    include!("../src/update.rs");
 }
 
 #[test]

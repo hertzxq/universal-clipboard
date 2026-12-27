@@ -2,6 +2,7 @@
 mod link;
 mod media;
 mod preferences;
+mod preview;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -74,6 +75,8 @@ struct App {
     preferences: Preferences,
     filter: media::Kind,
     previews: media::Previews,
+    selected: Option<String>,
+    preview: Option<preview::Preview>,
     graphics: ui::Graphics,
     copying: bool,
     updater: update::Updater,
@@ -133,6 +136,8 @@ impl App {
             graphics: ui::Graphics::new(ctx)?,
             preferences,
             previews: Default::default(),
+            selected: None,
+            preview: None,
             filter: Default::default(),
             copying: false,
             jobs: 0,
@@ -280,7 +285,8 @@ impl eframe::App for App {
                 Err(e) => self.notify(e),
             }
         }
-        if !self.settings && self.draft.is_none() && self.remove.is_none() {
+        if !self.settings && self.draft.is_none() && self.remove.is_none() && self.preview.is_none()
+        {
             if !ctx.wants_keyboard_input()
                 && ctx.input(|i| {
                     i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))

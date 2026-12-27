@@ -1,3 +1,4 @@
+mod quick_look;
 mod settings;
 mod style;
 
@@ -192,7 +193,11 @@ impl App {
                 self.graphics
                     .icon(Icon::Search, p.secondary, 17.)
                     .paint_at(ui, rect);
-                if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+                if self.preview.is_none()
+                    && self.draft.is_none()
+                    && self.remove.is_none()
+                    && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F))
+                {
                     search.request_focus();
                 }
                 if !self.search.is_empty()
@@ -230,6 +235,14 @@ impl App {
                 .then_some(index)
             })
             .collect();
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|id| !rows.iter().any(|&i| self.rows[i].id == *id))
+        {
+            self.selected = None;
+            self.preview = None;
+        }
         if rows.is_empty() {
             ui.vertical_centered(|ui| {
                 ui.add_space((ui.available_height() * 0.32 - 40.).max(5.));
@@ -258,18 +271,37 @@ impl App {
         }
         let height = if self.preferences.compact { 54. } else { 72. };
         ui.spacing_mut().item_spacing.y = 7.;
-        ScrollArea::vertical()
+        let mut area = ScrollArea::vertical()
             .id_salt("history")
-            .auto_shrink([false, false])
-            .show_rows(ui, height, rows.len(), |ui, range| {
-                for index in &rows[range] {
-                    let item = self.rows[*index].clone();
-                    ui.push_id(&item.id, |ui| self.row(ui, p, &item, height));
+            .auto_shrink([false, false]);
+        let mut hovered = None;
+        let mut clicked = None;
+        let keys = self.preview_keys(ui.ctx(), &rows);
+        if let Some(index) = keys.scroll {
+            let offset = (index as f32 + 0.5) * (height + 7.) - ui.available_height() / 2.;
+            area = area.vertical_scroll_offset(offset.max(0.));
+        }
+        area.show_rows(ui, height, rows.len(), |ui, range| {
+            for &index in &rows[range] {
+                let item = self.rows[index].clone();
+                let r = ui
+                    .push_id(&item.id, |ui| self.row(ui, p, &item, height))
+                    .inner;
+                if r.hovered() {
+                    hovered = Some(index);
                 }
-            });
+                if r.clicked() {
+                    clicked = Some(index);
+                }
+            }
+        });
+        if let Some(index) = clicked.or_else(|| keys.open.then(|| hovered.unwrap_or(rows[0]))) {
+            self.open_preview(ui.ctx(), index);
+        }
+        self.quick_look(ui.ctx(), p);
     }
 
-    fn row(&mut self, ui: &mut Ui, p: Palette, item: &Item, height: f32) {
+    fn row(&mut self, ui: &mut Ui, p: Palette, item: &Item, height: f32) -> Response {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         ui.painter().rect_filled(rect, 14, p.surface);
         ui.painter()
@@ -368,14 +400,29 @@ impl App {
         let title = item.text.as_ref().unwrap_or(&item.name);
         info.spacing_mut().item_spacing.y = 2.;
         info.add_space(if self.preferences.compact { 7. } else { 15. });
-        info.add(Label::new(RichText::new(title.replace(['\r', '\n'], " ")).size(16.)).truncate())
-            .on_hover_text(title);
+        info.add(
+            Label::new(RichText::new(title.replace(['\r', '\n'], " ")).size(16.))
+                .selectable(false)
+                .truncate(),
+        );
         let details = if info.available_width() < 270. {
             format!("{}  ·  {}", size(item.size), age(item.time))
         } else {
             format!("{label}  ·  {}  ·  {}", size(item.size), age(item.time))
         };
-        info.add(Label::new(RichText::new(details).color(p.secondary).size(13.)).truncate());
+        info.add(
+            Label::new(RichText::new(details).color(p.secondary).size(13.))
+                .selectable(false)
+                .truncate(),
+        );
+        let hit = Rect::from_min_max(rect.min, actions.available_rect_before_wrap().max);
+        let r = ui.interact(hit, ui.id().with("preview"), Sense::click());
+        if r.hovered() || r.has_focus() || self.selected.as_ref() == Some(&item.id) {
+            ui.painter()
+                .rect_stroke(rect, 14, (1.5, p.accent), StrokeKind::Inside);
+        }
+        r.on_hover_text("Предпросмотр · Пробел")
+            .on_hover_cursor(CursorIcon::PointingHand)
     }
 
     fn dialog(&mut self, ctx: &Context, p: Palette) {

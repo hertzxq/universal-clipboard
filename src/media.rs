@@ -54,7 +54,7 @@ pub fn store_image(store: &Store, pic: arboard::ImageData<'_>) -> Result<()> {
 }
 
 // The store uses extensionless files named "data". Decode from the actual header.
-fn decode(path: &Path) -> Result<DynamicImage> {
+pub fn decode(path: &Path) -> Result<DynamicImage> {
     let mut reader = ImageReader::open(path)?.with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(16384);

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="160" viewBox="0 0 300 160">
+  <defs>
+    <linearGradient id="paper" x2=".5" y2="1">
+      <stop stop-color="white"/><stop offset="1" stop-color="#cbd5ff"/>
+    </linearGradient>
+    <linearGradient id="sky" x2=".6" y2="1">
+      <stop stop-color="#4543ed"/><stop offset=".65" stop-color="#4baeff"/><stop offset="1" stop-color="#b6f7ff"/>
+    </linearGradient>
+    <linearGradient id="far" x2=".3" y2="1">
+      <stop stop-color="#c5faff"/><stop offset="1" stop-color="#02adfc"/>
+    </linearGradient>
+    <linearGradient id="near" x2=".85" y2=".6">
+      <stop stop-color="#1765fe"/><stop offset="1" stop-color="#472aba"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".5" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#edf8ff" stop-opacity=".45"/>
+    </linearGradient>
+    <linearGradient id="orb" x2=".35" y2="1">
+      <stop stop-color="#c9adff"/><stop offset=".45" stop-color="#8560ff"/><stop offset="1" stop-color="#4e35eb"/>
+    </linearGradient>
+    <filter id="shadow" x="-50%" y="-50%" width="200%" height="220%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <clipPath id="photo"><rect width="109" height="82" rx="14"/></clipPath>
+  </defs>
+  <g fill="none" stroke="#fff">
+    <ellipse cx="157" cy="80" rx="139" ry="46" transform="rotate(-13 157 80)" opacity=".45"/>
+    <ellipse cx="157" cy="80" rx="130" ry="40" transform="rotate(-13 157 80)" opacity=".24"/>
+  </g>
+  <g fill="#fff">
+    <circle cx="273" cy="29" r="3"/><circle cx="33" cy="128" r="2.5"/>
+    <path d="M48 31q1 8 8 8-7 1-8 8-1-7-8-8 7 0 8-8M258 96q1 10 10 10-9 1-10 10-1-9-10-10 9 0 10-10"/>
+  </g>
+  <g transform="translate(163 16) rotate(12 40 55)">
+    <rect y="9" width="81" height="104" rx="16" fill="#4022ab" opacity=".34" filter="url(#shadow)"/>
+    <path d="M16 0H56L81 26V91Q81 106 66 106H16Q0 106 0 90V16Q0 0 16 0Z" fill="url(#paper)" stroke="white" stroke-width="1.5"/>
+    <path d="M56 0V16Q56 26 66 26H81Z" fill="#b6bff9"/>
+    <path d="M16 27H39M16 43H64M16 55H64M16 67H50" stroke="#8998ec" stroke-width="5.5" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(62 34) rotate(-12 55 41)">
+    <rect x="-5" y="5" width="119" height="92" rx="19" fill="#1f31a0" opacity=".42" filter="url(#shadow)"/>
+    <rect x="-6" y="-6" width="121" height="94" rx="20" fill="url(#glass)" stroke="white" stroke-width="1.5"/>
+    <g clip-path="url(#photo)">
+      <rect width="109" height="82" fill="url(#sky)"/>
+      <circle cx="28" cy="23" r="10" fill="#ffebad"/>
+      <path d="M-2 67L50 28Q56 24 62 31L111 76V84H-2Z" fill="url(#far)"/>
+      <path d="M-2 46Q29 53 49 65L80 45Q86 40 92 45L111 58V84H-2Z" fill="url(#near)"/>
+      <path d="M-2 58Q33 59 79 85H-2Z" fill="#96f6ff" opacity=".58"/>
+    </g>
+  </g>
+  <g transform="translate(177 108)">
+    <circle cy="6" r="27" fill="#240b91" opacity=".54" filter="url(#shadow)"/>
+    <circle r="28" fill="url(#orb)" stroke="url(#glass)" stroke-width="2"/>
+    <path d="M-12-6H11L4-13M12 6H-11L-4 13" fill="none" stroke="white" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

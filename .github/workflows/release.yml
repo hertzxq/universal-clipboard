@@ -38,6 +38,9 @@ jobs:
         run: |
           cargo test --release --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # This test writes to the clipboard only on a disposable Windows runner.
+          cargo test --release --locked --bin perekin tests::system_clipboard_roundtrip -- --exact --ignored
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo build --release --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item target/release/perekin.exe Perekin-Windows.exe

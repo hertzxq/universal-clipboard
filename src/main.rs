@@ -1,10 +1,14 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod link;
+mod media;
+mod preferences;
 mod store;
 #[cfg(test)]
 mod tests;
+mod ui;
 mod update;
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui;
+use preferences::Preferences;
 use serde::{Deserialize, Serialize};
 use std::{
     env,
@@ -59,7 +63,19 @@ fn load(store: &Store, client: bool) -> Result<Option<Pair>> {
     Ok(Some(p))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Job {
+    Import,
+    Export,
+    Copy,
+}
+
 struct App {
+    preferences: Preferences,
+    filter: media::Kind,
+    previews: media::Previews,
+    graphics: ui::Graphics,
+    copying: bool,
     updater: update::Updater,
     jobs: usize,
     _lock: File,
@@ -72,14 +88,14 @@ struct App {
     confirm_reset: bool,
     rows: Vec<Item>,
     search: String,
-    note: String,
+    note: Option<(String, Instant)>,
     remove: Option<String>,
     draft: Option<String>,
-    work: mpsc::Sender<String>,
-    events: mpsc::Receiver<String>,
+    work: mpsc::Sender<(Job, String)>,
+    events: mpsc::Receiver<(Job, String)>,
 }
 impl App {
-    fn new() -> Result<Self> {
+    fn new(ctx: &egui::Context) -> Result<Self> {
         let store = Store::open(home())?;
         let lock = File::options()
             .write(true)
@@ -110,8 +126,15 @@ impl App {
         let (work, events) = mpsc::channel();
         let rows = store.list()?;
         let settings = fresh;
+        let preferences = Preferences::load(&store);
+        ui::configure(ctx, preferences.theme);
         Ok(Self {
             updater: Default::default(),
+            graphics: ui::Graphics::new(ctx)?,
+            preferences,
+            previews: Default::default(),
+            filter: Default::default(),
+            copying: false,
             jobs: 0,
             _lock: lock,
             store,
@@ -123,7 +146,7 @@ impl App {
             confirm_reset: false,
             rows,
             search: String::new(),
-            note: String::new(),
+            note: None,
             remove: None,
             draft: None,
             work,
@@ -149,24 +172,35 @@ impl App {
         self.pair = Some(p);
         self.secret.clear();
         self.settings = false;
-        self.note.clear();
+        self.note = None;
         Ok(())
     }
-    fn task(&mut self, f: impl FnOnce(&Store) -> Result<()> + Send + 'static) {
+    fn notify(&mut self, text: impl ToString) {
+        self.note = Some((text.to_string(), Instant::now()));
+    }
+    fn task(&mut self, job: Job, f: impl FnOnce(&Store) -> Result<()> + Send + 'static) {
         let store = self.store.clone();
         self.jobs += 1;
         let tx = self.work.clone();
-        self.note = "Копирую на диск…".into();
+        self.note = None;
+        self.copying |= job == Job::Copy;
         thread::spawn(move || {
             let result = f(&store)
-                .map(|_| "Готово".to_string())
+                .map(|_| {
+                    match job {
+                        Job::Import => "Добавлено в историю",
+                        Job::Export => "Файл сохранён",
+                        Job::Copy => "Изображение скопировано",
+                    }
+                    .to_string()
+                })
                 .unwrap_or_else(|e| e.to_string());
-            let _ = tx.send(result);
+            let _ = tx.send((job, result));
         });
     }
     fn files(&mut self, paths: Vec<PathBuf>) {
         if !paths.is_empty() {
-            self.task(move |s| {
+            self.task(Job::Import, move |s| {
                 for p in paths {
                     s.import(&p)?
                 }
@@ -183,22 +217,7 @@ impl App {
             }
         }
         if let Ok(pic) = clip.get_image() {
-            let (w, h) = (pic.width as u32, pic.height as u32);
-            let bytes = pic.bytes.into_owned();
-            self.task(move |s| {
-                use image::ImageEncoder;
-                let mut data = Vec::new();
-                image::codecs::png::PngEncoder::new(&mut data).write_image(
-                    &bytes,
-                    w,
-                    h,
-                    image::ExtendedColorType::Rgba8,
-                )?;
-                s.add("Снимок.png".into(), None, data.len() as u64, |f| {
-                    use std::io::Write;
-                    Ok(f.write_all(&data)?)
-                })
-            });
+            self.task(Job::Import, move |s| media::store_image(s, pic));
             return Ok(());
         }
         let text = clip
@@ -208,74 +227,28 @@ impl App {
             return Err("Код подключения нельзя добавить в историю".into());
         }
         self.store.add_text(&text)?;
-        self.note = "Текст сохранён".into();
+        self.notify("Текст добавлен");
         Ok(())
     }
-    fn settings(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Связь устройств");
-        if let Some(p) = &self.pair {
-            if let Some(ip) = p.host {
-                ui.label(format!("Адрес ПК   {ip}"));
-            } else {
-                ui.label("Введите эти данные в приложении на Mac. Храните код в секрете.");
-                ui.monospace(format!(
-                    "IP   {}",
-                    link::local_ip()
-                        .map(|x| x.to_string())
-                        .unwrap_or("см. ipconfig".into())
-                ));
-                ui.horizontal(|ui| {
-                    ui.monospace(&p.code);
-                    if ui.button("Копировать код").clicked() {
-                        ui.ctx().copy_text(p.code.clone());
-                    }
-                });
-            }
-            if self.confirm_reset {
-                ui.label("Сбросить привязку и закрыть приложение? История останется.");
-                ui.horizontal(|ui| {
-                    if ui.button("Сбросить и выйти").clicked() {
-                        match fs::remove_file(self.store.0.join("pair.json")) {
-                            Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
-                            Err(e) => self.note = e.to_string(),
-                        }
-                    }
-                    if ui.button("Отмена").clicked() {
-                        self.confirm_reset = false;
-                    }
-                });
-            } else if ui.button("Сбросить привязку…").clicked() {
-                self.confirm_reset = true;
-            }
-        } else {
-            ui.label("Откройте «Устройства» на ПК и введите адрес и код.");
-            ui.add(egui::TextEdit::singleline(&mut self.address).hint_text("IPv4 компьютера"));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.secret)
-                    .desired_width(500.)
-                    .hint_text("Код подключения")
-                    .password(true),
-            );
-            if ui.button("Связать и запомнить").clicked() {
-                if let Err(e) = self.pair() {
-                    self.note = e.to_string()
-                }
-            }
-        }
-    }
-    fn action(&mut self, item: &Item) -> Result<()> {
+    fn copy(&mut self, item: &Item) -> Result<()> {
         let path = self.store.data(&item.id);
         if item.text.is_some() {
-            let text = fs::read_to_string(path)?;
-            arboard::Clipboard::new()?.set_text(text)?;
-            self.note = "Текст скопирован".into();
-        } else if let Some(dest) = rfd::FileDialog::new().set_file_name(&item.name).save_file() {
-            self.task(move |_| {
+            arboard::Clipboard::new()?.set_text(fs::read_to_string(path)?)?;
+            self.notify("Скопировано");
+        } else if item.kind() == media::Kind::Image {
+            self.task(Job::Copy, move |_| media::copy_image(&path));
+        }
+        Ok(())
+    }
+
+    fn save(&mut self, item: &Item) {
+        if let Some(dest) = rfd::FileDialog::new().set_file_name(&item.name).save_file() {
+            let path = self.store.data(&item.id);
+            self.task(Job::Export, move |_| {
                 fs::copy(path, dest)?;
                 Ok(())
             })
         }
-        Ok(())
     }
 }
 fn size(n: u64) -> String {
@@ -291,231 +264,46 @@ fn size(n: u64) -> String {
     }
     format!("{n} Б")
 }
-const ACCENT: Color32 = Color32::from_rgb(83, 68, 218);
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         ctx.request_repaint_after(Duration::from_millis(500));
-        while let Ok(note) = self.events.try_recv() {
+        while let Ok((job, note)) = self.events.try_recv() {
+            if job == Job::Copy {
+                self.copying = false;
+            }
             self.jobs = self.jobs.saturating_sub(1);
-            self.note = note;
+            self.notify(note);
         }
         if self.store.needs_refresh() {
             match self.store.list() {
                 Ok(rows) => self.rows = rows,
-                Err(e) => self.note = e.to_string(),
+                Err(e) => self.notify(e),
             }
         }
-        if !ctx.wants_keyboard_input()
-            && self.draft.is_none()
-            && (!self.settings || self.pair.is_some())
-        {
-            if ctx.input(|i| {
-                i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))
-                    || i.modifiers.command && i.key_pressed(egui::Key::V)
-            }) {
+        if !self.settings && self.draft.is_none() && self.remove.is_none() {
+            if !ctx.wants_keyboard_input()
+                && ctx.input(|i| {
+                    i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))
+                        || i.modifiers.command && i.key_pressed(egui::Key::V)
+                })
+            {
                 if let Err(e) = self.paste() {
-                    self.note = e.to_string()
+                    self.notify(e);
                 }
             }
-        }
-        let dropped = ctx.input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .filter_map(|f| f.path.clone())
-                .collect()
-        });
-        self.files(dropped);
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .inner_margin(22)
-                    .fill(Color32::from_rgb(245, 246, 252)),
-            )
-            .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(10., 10.);
-                ui.spacing_mut().button_padding = egui::vec2(12., 8.);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Перекинь").size(27.).strong().color(ACCENT));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button(if self.settings {
-                                "Свернуть"
-                            } else {
-                                "Устройства"
-                            })
-                            .clicked()
-                        {
-                            self.settings = !self.settings;
-                            self.confirm_reset = false
-                        }
-                        let (msg, when) = self.status.lock().unwrap().clone();
-                        if when.elapsed() > Duration::from_secs(12) {
-                            ui.label("Офлайн · история на диске");
-                        } else {
-                            ui.colored_label(
-                                if msg == "Синхронизировано" {
-                                    Color32::from_rgb(13, 122, 85)
-                                } else {
-                                    Color32::DARK_GRAY
-                                },
-                                msg,
-                            );
-                        }
-                    });
-                });
-                let transferring = self.status.lock().unwrap().0.contains('%');
-                self.updater.ui(
-                    ui,
-                    self.settings,
-                    self.jobs > 0 || self.draft.is_some() || transferring,
-                );
-                if self.settings {
-                    egui::Frame::new()
-                        .fill(Color32::WHITE)
-                        .inner_margin(14)
-                        .corner_radius(12)
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            self.settings(ui);
-                        });
-                }
-                egui::Frame::new()
-                    .fill(Color32::from_rgb(232, 230, 255))
-                    .inner_margin(18)
-                    .corner_radius(14)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.heading("Общий буфер");
-                        ui.label(
-                            "Перетащите файлы сюда или добавьте текст, ссылку и снимки экрана.",
-                        );
-                        ui.horizontal_wrapped(|ui| {
-                            let caption = if cfg!(target_os = "macos") {
-                                "Вставить  ·  Cmd+V"
-                            } else {
-                                "Вставить  ·  Ctrl+V"
-                            };
-                            if ui
-                                .add(
-                                    egui::Button::new(RichText::new(caption).color(Color32::WHITE))
-                                        .fill(ACCENT),
-                                )
-                                .clicked()
-                            {
-                                if let Err(e) = self.paste() {
-                                    self.note = e.to_string()
-                                }
-                            }
-                            if ui.button("Выбрать файлы").clicked() {
-                                if let Some(paths) = rfd::FileDialog::new().pick_files() {
-                                    self.files(paths)
-                                }
-                            }
-                            if ui.button("Написать текст").clicked() {
-                                self.draft = Some(String::new())
-                            }
-                        });
-                        if let Some(draft) = &mut self.draft {
-                            ui.add(
-                                egui::TextEdit::multiline(draft)
-                                    .desired_rows(3)
-                                    .desired_width(f32::INFINITY),
-                            );
-                            ui.horizontal(|ui| {
-                                if ui.button("Добавить").clicked() {
-                                    match self.store.add_text(self.draft.as_ref().unwrap()) {
-                                        Ok(()) => {
-                                            self.draft = None;
-                                            self.note = "Сохранено".into()
-                                        }
-                                        Err(e) => self.note = e.to_string(),
-                                    }
-                                }
-                                if ui.button("Отмена").clicked() {
-                                    self.draft = None;
-                                }
-                            });
-                        }
-                    });
-                if !self.note.is_empty() {
-                    ui.label(&self.note);
-                }
-                ui.horizontal(|ui| {
-                    ui.heading(format!("История  ·  {}", self.rows.len()));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.search).hint_text("Поиск по истории"),
-                    );
-                });
-                let query = self.search.trim().to_lowercase();
-                let mut action = None;
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    if self.rows.is_empty() {
-                        ui.label("Пока пусто. Записи можно добавлять даже без связи.");
-                    }
-                    for item in &self.rows {
-                        let title = item.text.as_ref().unwrap_or(&item.name);
-                        if !title.to_lowercase().contains(&query) {
-                            continue;
-                        }
-                        egui::Frame::new()
-                            .fill(Color32::WHITE)
-                            .corner_radius(10)
-                            .inner_margin(12)
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.vertical(|ui| {
-                                        ui.set_width((ui.available_width() - 250.).max(95.));
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(title.replace(['\r', '\n'], " "))
-                                                    .strong(),
-                                            )
-                                            .truncate(),
-                                        )
-                                        .on_hover_text(title);
-                                        ui.small(size(item.size));
-                                    });
-                                    if self.remove.as_ref() == Some(&item.id) {
-                                        if ui.button("Удалить везде").clicked() {
-                                            if let Err(e) = self.store.delete(&item.id) {
-                                                self.note = e.to_string()
-                                            }
-                                            self.remove = None;
-                                        }
-                                        if ui.button("Нет").clicked() {
-                                            self.remove = None;
-                                        }
-                                    } else {
-                                        if ui
-                                            .button(if item.text.is_some() {
-                                                "Копировать"
-                                            } else {
-                                                "Сохранить"
-                                            })
-                                            .clicked()
-                                        {
-                                            action = Some(item.clone())
-                                        }
-                                        if ui.button("Удалить").clicked() {
-                                            self.remove = Some(item.id.clone());
-                                        }
-                                    }
-                                });
-                            });
-                    }
-                });
-                if let Some(item) = action {
-                    if let Err(e) = self.action(&item) {
-                        self.note = e.to_string()
-                    }
-                }
+            let dropped = ctx.input(|i| {
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .filter_map(|f| f.path.clone())
+                    .collect()
             });
+            self.files(dropped);
+        }
+        self.show(ctx);
     }
 }
 fn run() -> Result<()> {
-    let app = App::new()?;
     let icon_bytes: &[u8] = if cfg!(target_os = "macos") {
         include_bytes!("../assets/mac.png")
     } else {
@@ -529,7 +317,7 @@ fn run() -> Result<()> {
                 height: icon.height(),
                 rgba: icon.into_raw(),
             })
-            .with_inner_size([770., 700.])
+            .with_inner_size([800., 710.])
             .with_min_inner_size([590., 480.])
             .with_drag_and_drop(true),
         ..Default::default()
@@ -537,16 +325,7 @@ fn run() -> Result<()> {
     eframe::run_native(
         "Перекинь",
         options,
-        Box::new(move |cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::light());
-            cc.egui_ctx.style_mut(|s| {
-                s.text_styles
-                    .insert(egui::TextStyle::Body, egui::FontId::proportional(16.));
-                s.text_styles
-                    .insert(egui::TextStyle::Button, egui::FontId::proportional(15.));
-            });
-            Ok(Box::new(app))
-        }),
+        Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)?))),
     )
     .map_err(|e| e.to_string())?;
     Ok(())

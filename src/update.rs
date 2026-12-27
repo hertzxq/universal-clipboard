@@ -240,7 +240,7 @@ impl Default for Updater {
     }
 }
 impl Updater {
-    pub fn ui(&mut self, ui: &mut egui::Ui, settings: bool, busy: bool) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, settings: bool, busy: bool, auto: bool) {
         if env::var_os("PEREKIN_NO_UPDATE").is_some() {
             return;
         }
@@ -284,7 +284,10 @@ impl Updater {
                 ui.small(&self.message);
             });
         }
-        if (manual || Instant::now() >= self.next) && self.inbox.is_none() && self.ready.is_none() {
+        if (manual || (auto && Instant::now() >= self.next))
+            && self.inbox.is_none()
+            && self.ready.is_none()
+        {
             self.next = Instant::now() + Duration::from_secs(4 * 3600);
             self.message = "Проверяю и загружаю…".into();
             let (tx, rx) = mpsc::channel();

@@ -46,3 +46,9 @@ const images=sizes.map((size,i)=>{
     return bytes;
 });
 fs.writeFileSync('assets/perekin.ico',Buffer.concat([header,...images]));
+
+// Illustrations and monochrome toolbar symbols for the desktop UI.
+for (const [name, width] of [['transfer', 900], ['symbols', 1536]]) {
+    const source = fs.readFileSync(`assets/${name}.svg`, 'utf8');
+    fs.writeFileSync(`assets/${name}.png`, render(source, width).asPng());
+}

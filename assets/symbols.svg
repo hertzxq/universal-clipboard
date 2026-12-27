@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="384" height="24" viewBox="0 0 384 24"
+     fill="none" stroke="white" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Individual 24-point cells, in the order of ui::Icon -->
+  <g><rect x="3" y="4" width="18" height="18" rx="4"/><rect x="8" y="2" width="8" height="5" rx="2" fill="white"/><path d="M8 12H16M8 16H13"/></g>
+  <path transform="translate(24)" d="M2 7Q2 4 5 4H9L12 7H19Q22 7 22 10V17Q22 20 19 20H5Q2 20 2 17ZM2 10H22"/>
+  <path transform="translate(48)" d="M13 5H6Q3 5 3 8V18Q3 21 6 21H16Q19 21 19 18V12M9 15L10 11 18 3Q19.5 1.5 21 3T21 6L13 14Z"/>
+  <g transform="translate(72)"><path d="M10 2H14L15 5 17 6 20 5 22 9 19.5 11V13L22 15 20 19 17 18 15 19 14 22H10L9 19 7 18 4 19 2 15 4.5 13V11L2 9 4 5 7 6 9 5Z"/><circle cx="12" cy="12" r="3.5"/></g>
+  <g transform="translate(96)"><circle cx="10.5" cy="10.5" r="7"/><path d="M16 16L21 21"/></g>
+  <g transform="translate(120)"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M4 16Q2 16 2 13V5Q2 2 5 2H13Q16 2 16 4"/></g>
+  <path transform="translate(144)" d="M12 2V15M6 9L12 15 18 9M3 15V18Q3 21 6 21H18Q21 21 21 18V15"/>
+  <path transform="translate(168)" d="M3 6H21M8 6L9 3H15L16 6M5 6L6 19Q6 21 8 21H16Q18 21 18 19L19 6M10 10V17M14 10V17"/>
+  <path transform="translate(192)" d="M4 5H20M4 10H20M4 15H20M4 20H13"/>
+  <path transform="translate(216)" d="M10 14C8 12 8 10 10 8L14 4A4.25 4.25 0 0 1 20 10L16 14M14 10C16 12 16 14 14 16L10 20A4.25 4.25 0 0 1 4 14L8 10"/>
+  <g transform="translate(240)"><rect x="2" y="3" width="20" height="18" rx="4"/><circle cx="8" cy="9" r="2"/><path d="M3 18L8 14 12 17 17 11 22 16"/></g>
+  <path transform="translate(264)" d="M13 2H7Q4 2 4 5V19Q4 22 7 22H17Q20 22 20 19V9L13 2V7Q13 9 15 9H20"/>
+  <path transform="translate(288)" d="M15 4L7 12 15 20" stroke-width="2.5"/>
+  <path transform="translate(312)" d="M6 6L18 18M6 18L18 6"/>
+  <path transform="translate(336)" d="M3 12A9 9 0 1 1 12 21Q6 21 3 16M2 7V12H7M12 7V12L15 14"/>
+  <path transform="translate(360)" d="M4 12L10 18 20 6" stroke-width="2.6"/>
+</svg>

@@ -53,7 +53,7 @@ Section /o "Ярлык на рабочем столе" Desktop
   CreateShortcut "$DESKTOP\Перекинь.lnk" "$INSTDIR\perekin.exe"
 SectionEnd
 Section /o "Запуск при входе в Windows" Login
-  WriteRegStr HKCU "${STARTUP}" "Perekin" '"$INSTDIR\perekin.exe"'
+  WriteRegStr HKCU "${STARTUP}" "Perekin" '"$INSTDIR\perekin.exe" --autostart'
 SectionEnd
 Section -Preferences
   ${If} $R0 == "existing"

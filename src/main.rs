@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod desktop;
 mod devices;
 mod link;
 mod media;
@@ -73,6 +74,7 @@ enum Job {
 }
 
 struct App {
+    desktop: desktop::Desktop,
     preferences: Preferences,
     filter: media::Kind,
     previews: media::Previews,
@@ -101,14 +103,8 @@ struct App {
     events: mpsc::Receiver<(Job, String)>,
 }
 impl App {
-    fn new(ctx: &egui::Context) -> Result<Self> {
-        let store = Store::open(home())?;
-        let lock = File::options()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(store.0.join("running.lock"))?;
-        lock.try_lock().map_err(|_| "Перекинь уже запущен")?;
+    fn new(cc: &eframe::CreationContext<'_>, store: Store, lock: File) -> Result<Self> {
+        let ctx = &cc.egui_ctx;
         store.clear_partial_files()?;
         let client = cfg!(target_os = "macos") || env::args().any(|a| a == "--client");
         let fresh = !store.0.join("pair.json").exists();
@@ -132,9 +128,16 @@ impl App {
         let (work, events) = mpsc::channel();
         let rows = store.list()?;
         let settings = fresh;
-        let preferences = Preferences::load(&root);
+        let mut preferences = Preferences::load(&root);
+        let mut desktop = desktop::Desktop::new(cc, &root.0, fresh)?;
+        let mut note = None;
+        if let Err(e) = desktop.set_tray(preferences.tray) {
+            preferences.tray = false;
+            note = Some((format!("Не удалось показать значок · {e}"), Instant::now()));
+        }
         ui::configure(ctx, preferences.theme);
         Ok(Self {
+            desktop,
             updater: Default::default(),
             graphics: ui::Graphics::new(ctx)?,
             preferences,
@@ -156,7 +159,7 @@ impl App {
             confirm_reset: false,
             rows,
             search: String::new(),
-            note: None,
+            note,
             remove: None,
             draft: None,
             work,
@@ -264,6 +267,7 @@ fn size(n: u64) -> String {
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.desktop_events(ctx);
         ctx.request_repaint_after(Duration::from_millis(500));
         while let Ok((job, note)) = self.events.try_recv() {
             if job == Job::Copy {
@@ -304,6 +308,26 @@ impl eframe::App for App {
     }
 }
 fn run() -> Result<()> {
+    let store = Store::open(home())?;
+    let lock = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(store.0.join("running.lock"))?;
+    match lock.try_lock() {
+        Ok(()) => (),
+        Err(fs::TryLockError::WouldBlock) => {
+            if env::args_os().any(|v| v == "--autostart") {
+                return Ok(());
+            }
+            #[cfg(windows)]
+            if desktop::windows::activate_existing(&store.0).is_some() {
+                return Ok(());
+            }
+            return Err("Перекинь уже запущен".into());
+        }
+        Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+    }
     let icon_bytes: &[u8] = if cfg!(target_os = "macos") {
         include_bytes!("../assets/mac.png")
     } else {
@@ -325,7 +349,7 @@ fn run() -> Result<()> {
     eframe::run_native(
         "Перекинь",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)?))),
+        Box::new(move |cc| Ok(Box::new(App::new(cc, store, lock)?))),
     )
     .map_err(|e| e.to_string())?;
     Ok(())

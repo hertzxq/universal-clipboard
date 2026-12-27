@@ -214,7 +214,8 @@ fn install(ready: &Ready) -> Result<()> {
     let backup = dir.path().join("previous");
     let res = swap(&current, &next, &backup, || {
         let mut cmd = Command::new(&exe);
-        cmd.args(env::args_os().skip(1)).env("PEREKIN_RESTART", "1");
+        cmd.args(env::args_os().skip(1).filter(|v| v != "--autostart"))
+            .env("PEREKIN_RESTART", "1");
         cmd.spawn().map(|_| ())
     });
     if res.is_err() && backup.exists() {
@@ -240,9 +241,11 @@ impl Default for Updater {
     }
 }
 impl Updater {
-    pub fn ui(&mut self, ui: &mut egui::Ui, settings: bool, busy: bool, auto: bool) {
+    /// True only once a new process has started and the current one must exit.
+    #[must_use]
+    pub fn ui(&mut self, ui: &mut egui::Ui, settings: bool, busy: bool, auto: bool) -> bool {
         if env::var_os("PEREKIN_NO_UPDATE").is_some() {
-            return;
+            return false;
         }
         if let Some(result) = self.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.inbox = None;
@@ -255,6 +258,7 @@ impl Updater {
                 Err(e) => self.message = format!("Проверка не удалась · {e}"),
             }
         }
+        let mut installed = false;
         let mut manual = false;
         if self.ready.is_some() || settings {
             ui.horizontal_wrapped(|ui| {
@@ -265,7 +269,7 @@ impl Updater {
                         .clicked()
                     {
                         match install(r) {
-                            Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                            Ok(()) => installed = true,
                             Err(e) => self.message = format!("Ошибка установки · {e}"),
                         }
                     }
@@ -296,6 +300,7 @@ impl Updater {
                 let _ = tx.send(check());
             });
         }
+        installed
     }
 }
 

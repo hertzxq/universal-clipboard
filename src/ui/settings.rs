@@ -1,5 +1,5 @@
 use super::style::*;
-use crate::{link, preferences::Theme, update, App};
+use crate::{desktop::Login, link, preferences::Theme, update, App};
 use eframe::egui::*;
 use std::{env, fs};
 
@@ -13,6 +13,11 @@ impl App {
                     ui.set_width(ui.available_width());
                     ui.heading("Устройства");
                     self.devices(ui, p);
+                });
+                p.panel().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.heading("Запуск и работа в фоне");
+                    self.background_settings(ui, p);
                 });
                 p.panel().show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -70,6 +75,80 @@ impl App {
         }
     }
 
+    fn background_settings(&mut self, ui: &mut Ui, p: Palette) {
+        let icon = if cfg!(windows) {
+            "Показывать значок в трее"
+        } else {
+            "Показывать значок в строке меню"
+        };
+        let mut tray = self.preferences.tray;
+        toggle(ui, p, icon, &mut tray);
+        if tray != self.preferences.tray {
+            match self.desktop.set_tray(tray) {
+                Ok(()) => {
+                    self.preferences.tray = tray;
+                    #[cfg(windows)]
+                    if tray {
+                        if let Err(e) = crate::desktop::windows::upgrade_legacy_login() {
+                            self.notify(format!("Не удалось обновить автозапуск · {e}"));
+                        }
+                    }
+                }
+                Err(e) => self.notify(format!("Не удалось показать значок · {e}")),
+            }
+        }
+        let hint = if self.preferences.tray {
+            "Закрытие окна не прервёт синхронизацию. Для выхода выберите «Выйти» в меню значка."
+        } else {
+            "Включите, чтобы синхронизация продолжалась после закрытия окна."
+        };
+        ui.colored_label(p.secondary, hint);
+        ui.separator();
+
+        let state = self.desktop.login();
+        let label = if cfg!(windows) {
+            "Запускать при входе в Windows"
+        } else {
+            "Запускать при входе в macOS"
+        };
+        match state {
+            Err(e) => {
+                ui.label(label);
+                ui.colored_label(p.secondary, e);
+            }
+            #[cfg(target_os = "macos")]
+            Ok(Login::Approval) => {
+                ui.label(label);
+                ui.colored_label(
+                    p.secondary,
+                    "Разрешите запуск «Перекинь» в настройках macOS.",
+                );
+                if ui.button("Открыть «Объекты входа»").clicked() {
+                    crate::desktop::approval_settings();
+                }
+            }
+            Ok(current) => {
+                let mut on = current != Login::Off;
+                toggle(ui, p, label, &mut on);
+                if on != (current != Login::Off) {
+                    if let Err(e) = self.desktop.set_login(on) {
+                        self.notify(format!("Не удалось изменить автозапуск · {e}"));
+                    }
+                }
+                if on {
+                    ui.colored_label(
+                        p.secondary,
+                        if self.preferences.tray {
+                            "При входе приложение запустится в фоне."
+                        } else {
+                            "При входе откроется окно приложения."
+                        },
+                    );
+                }
+            }
+        }
+    }
+
     fn devices(&mut self, ui: &mut Ui, p: Palette) {
         if self.computers.is_some() {
             self.computer_settings(ui, p);
@@ -98,7 +177,7 @@ impl App {
                         .clicked()
                     {
                         match fs::remove_file(self.store.0.join("pair.json")) {
-                            Ok(()) => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
+                            Ok(()) => self.desktop.quit(ui.ctx()),
                             Err(e) => self.notify(e),
                         }
                     }

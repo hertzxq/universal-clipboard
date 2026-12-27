@@ -13,6 +13,7 @@ pub enum Theme {
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub tray: bool,
     pub theme: Theme,
     pub previews: bool,
     pub compact: bool,
@@ -22,6 +23,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            tray: false,
             theme: Theme::System,
             previews: true,
             compact: false,

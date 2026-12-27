@@ -116,8 +116,12 @@ impl App {
     fn update_controls(&mut self, ui: &mut Ui) {
         let busy =
             self.jobs > 0 || self.draft.is_some() || self.status.lock().unwrap().0.contains('%');
-        self.updater
-            .ui(ui, self.settings, busy, self.preferences.auto_update);
+        if self
+            .updater
+            .ui(ui, self.settings, busy, self.preferences.auto_update)
+        {
+            self.desktop.quit(ui.ctx());
+        }
     }
 
     fn transfer(&mut self, ui: &mut Ui, p: Palette) {

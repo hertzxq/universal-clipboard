@@ -154,7 +154,14 @@ fn imported_images_and_invalid_data() -> Result<()> {
 fn preferences_stay_local_and_survive_reopening() -> Result<()> {
     let pair = Nodes::new();
     let mut prefs = Preferences::load(&pair.0);
-    assert!(prefs.previews && prefs.auto_update && !prefs.compact);
+    assert!(prefs.previews && prefs.auto_update && !prefs.compact && !prefs.tray);
+    fs::write(
+        pair.0 .0.join("preferences.json"),
+        br#"{"compact":true,"previews":false}"#,
+    )?;
+    let legacy = Preferences::load(&pair.0);
+    assert!(legacy.compact && !legacy.previews && !legacy.tray);
+    prefs.tray = true;
     prefs.theme = preferences::Theme::Dark;
     prefs.previews = false;
     prefs.save(&pair.0)?;

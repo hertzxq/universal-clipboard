@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod devices;
 mod link;
 mod media;
 mod preferences;
@@ -16,13 +17,13 @@ use std::{
     fs::{self, File},
     net::Ipv4Addr,
     path::PathBuf,
-    sync::{mpsc, Arc, Mutex},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 use store::*;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Pair {
     code: String,
     host: Option<Ipv4Addr>,
@@ -39,7 +40,7 @@ fn home() -> PathBuf {
             }
         })
 }
-fn persist(store: &Store, pair: &Pair) -> Result<()> {
+fn persist(store: &Store, pair: &impl Serialize) -> Result<()> {
     let path = store.0.join("pair.json");
     let temp = store.0.join("pair.new");
     fs::write(&temp, serde_json::to_vec(pair)?)?;
@@ -82,6 +83,8 @@ struct App {
     updater: update::Updater,
     jobs: usize,
     _lock: File,
+    root: Store,
+    computers: Option<devices::Computers>,
     store: Store,
     pair: Option<Pair>,
     status: link::Status,
@@ -106,30 +109,30 @@ impl App {
             .truncate(false)
             .open(store.0.join("running.lock"))?;
         lock.try_lock().map_err(|_| "Перекинь уже запущен")?;
-        for entry in fs::read_dir(&store.0)? {
-            let path = entry?.path();
-            if path.extension().is_some_and(|x| x == "part")
-                && path.file_stem().and_then(|x| x.to_str()).is_some_and(valid)
-            {
-                fs::remove_dir_all(path)?;
-            }
-        }
+        store.clear_partial_files()?;
         let client = cfg!(target_os = "macos") || env::args().any(|a| a == "--client");
         let fresh = !store.0.join("pair.json").exists();
-        let pair = load(&store, client)?;
-        let status = Arc::new(Mutex::new(("Ожидание устройства".into(), Instant::now())));
-        if let Some(p) = &pair {
-            let key = link::key(&p.code)?;
-            if let Some(ip) = p.host {
-                link::follow(store.clone(), key, ip, status.clone())
-            } else {
-                link::serve(store.clone(), key, status.clone())?
+        let root = store;
+        let mut computers = None;
+        let (store, status, pair) = if client {
+            let mut mac = devices::Computers::load(&root)?;
+            if fresh {
+                mac.edit = Some(0);
+                mac.name = mac.book.devices[0].name.clone();
             }
-        }
+            let current = mac.current();
+            computers = Some(mac);
+            current
+        } else {
+            let pair = load(&root, false)?.unwrap();
+            let status = devices::waiting();
+            link::serve(root.clone(), link::key(&pair.code)?, status.clone())?;
+            (root.clone(), status, Some(pair))
+        };
         let (work, events) = mpsc::channel();
         let rows = store.list()?;
         let settings = fresh;
-        let preferences = Preferences::load(&store);
+        let preferences = Preferences::load(&root);
         ui::configure(ctx, preferences.theme);
         Ok(Self {
             updater: Default::default(),
@@ -142,6 +145,8 @@ impl App {
             copying: false,
             jobs: 0,
             _lock: lock,
+            root,
+            computers,
             store,
             pair,
             status,
@@ -157,28 +162,6 @@ impl App {
             work,
             events,
         })
-    }
-    fn pair(&mut self) -> Result<()> {
-        let host = self
-            .address
-            .trim()
-            .parse::<Ipv4Addr>()
-            .map_err(|_| "Введите IPv4 компьютера")?;
-        if !(host.is_private() || host.is_loopback() || host.is_link_local()) {
-            return Err("Нужен адрес локальной сети".into());
-        }
-        let key = link::key(&self.secret).map_err(|_| "Проверьте код подключения")?;
-        let p = Pair {
-            code: self.secret.trim().into(),
-            host: Some(host),
-        };
-        persist(&self.store, &p)?;
-        link::follow(self.store.clone(), key, host, self.status.clone());
-        self.pair = Some(p);
-        self.secret.clear();
-        self.settings = false;
-        self.note = None;
-        Ok(())
     }
     fn notify(&mut self, text: impl ToString) {
         self.note = Some((text.to_string(), Instant::now()));
@@ -213,6 +196,13 @@ impl App {
             })
         }
     }
+    fn is_pair_code(&self, text: &str) -> bool {
+        self.pair.as_ref().is_some_and(|p| p.code == text.trim())
+            || self
+                .computers
+                .as_ref()
+                .is_some_and(|mac| mac.book.contains_code(text))
+    }
     fn paste(&mut self) -> Result<()> {
         let mut clip = arboard::Clipboard::new()?;
         if let Ok(files) = clip.get().file_list() {
@@ -228,12 +218,15 @@ impl App {
         let text = clip
             .get_text()
             .map_err(|_| "Скопируйте текст, файл или изображение")?;
-        if self.pair.as_ref().is_some_and(|p| p.code == text.trim()) {
-            return Err("Код подключения нельзя добавить в историю".into());
-        }
-        self.store.add_text(&text)?;
+        self.add_text(&text)?;
         self.notify("Текст добавлен");
         Ok(())
+    }
+    fn add_text(&self, text: &str) -> Result<()> {
+        if self.is_pair_code(text) {
+            return Err("Код подключения нельзя добавить в историю".into());
+        }
+        self.store.add_text(text)
     }
     fn copy(&mut self, item: &Item) -> Result<()> {
         let path = self.store.data(&item.id);
@@ -279,6 +272,7 @@ impl eframe::App for App {
             self.jobs = self.jobs.saturating_sub(1);
             self.notify(note);
         }
+        self.detect_device();
         if self.store.needs_refresh() {
             match self.store.list() {
                 Ok(rows) => self.rows = rows,

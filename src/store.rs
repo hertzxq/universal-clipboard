@@ -74,6 +74,17 @@ impl Store {
             Arc::new(AtomicBool::new(true)),
         ))
     }
+    pub fn clear_partial_files(&self) -> Result<()> {
+        for entry in fs::read_dir(&self.0)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|x| x == "part")
+                && path.file_stem().and_then(|x| x.to_str()).is_some_and(valid)
+            {
+                fs::remove_dir_all(path)?;
+            }
+        }
+        Ok(())
+    }
     pub fn data(&self, id: &str) -> PathBuf {
         self.0.join(id).join("data")
     }

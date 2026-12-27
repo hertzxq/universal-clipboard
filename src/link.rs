@@ -4,7 +4,7 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
-    sync::{Arc, Mutex},
+    sync::{mpsc, Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -196,7 +196,10 @@ pub fn sync(
     store: &Store,
     s: &Status,
 ) -> Result<()> {
-    let mut ch = Channel::open(socket, secret, client)?;
+    exchange(Channel::open(socket, secret, client)?, client, store, s)
+}
+
+fn exchange(mut ch: Channel, client: bool, store: &Store, s: &Status) -> Result<()> {
     // Keep idle checks independent of history size. Edits during a transfer
     // set the flag again so the next round always sees them.
     let result = (|| -> Result<()> {
@@ -270,24 +273,247 @@ fn find() -> Option<Ipv4Addr> {
     }
     None
 }
-pub fn follow(store: Store, secret: [u8; 32], mut ip: Ipv4Addr, s: Status) {
-    thread::spawn(move || loop {
-        let connect = |ip: Ipv4Addr| -> Result<()> {
-            let addr = SocketAddr::from((ip, PORT));
-            if !lan(addr) {
-                return Err("Только локальная сеть".into());
+// A key and its history always travel together, even when two LANs use the same IP.
+pub struct Target {
+    pub slot: usize,
+    pub store: Store,
+    pub status: Status,
+    pub key: [u8; 32],
+    pub ip: Ipv4Addr,
+}
+
+#[derive(Default)]
+struct Connection {
+    revision: u64,
+    socket: Option<TcpStream>,
+}
+
+impl Connection {
+    fn cancel(&mut self) {
+        self.revision += 1;
+        if let Some(socket) = self.socket.take() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
+struct Plan {
+    revision: u64,
+    targets: Vec<Target>,
+    selected: mpsc::Sender<usize>,
+    last: Option<usize>,
+}
+
+pub struct Client {
+    plans: mpsc::Sender<Plan>,
+    connection: Arc<Mutex<Connection>>,
+    selected: mpsc::Receiver<usize>,
+}
+
+impl Client {
+    pub fn new() -> Self {
+        let (plans, rx) = mpsc::channel::<Plan>();
+        let connection = Arc::new(Mutex::new(Connection::default()));
+        let state = connection.clone();
+        thread::spawn(move || {
+            let Ok(mut plan) = rx.recv() else {
+                return;
+            };
+            loop {
+                while let Ok(next) = rx.try_recv() {
+                    plan = next;
+                }
+                if !plan.targets.is_empty() {
+                    plan.poll(&state, PORT, find);
+                }
+                match rx.recv_timeout(Duration::from_secs(3)) {
+                    Ok(next) => plan = next,
+                    Err(mpsc::RecvTimeoutError::Timeout) => (),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
             }
-            let socket = TcpStream::connect_timeout(&addr, Duration::from_secs(2))?;
-            sync(socket, &secret, true, &store, &s)
-        };
-        if connect(ip).is_err() {
-            status(&s, "Нет связи · повтор автоматически");
-            if let Some(other) = find() {
-                if other != ip && connect(other).is_ok() {
-                    ip = other;
+        });
+        Self {
+            plans,
+            connection,
+            selected: mpsc::channel().1,
+        }
+    }
+
+    pub fn configure(&mut self, targets: Vec<Target>) {
+        let mut conn = self.connection.lock().unwrap();
+        conn.cancel();
+        let (selected, rx) = mpsc::channel();
+        self.selected = rx;
+        let _ = self.plans.send(Plan {
+            revision: conn.revision,
+            targets,
+            selected,
+            last: None,
+        });
+    }
+
+    pub fn detected(&self) -> Option<usize> {
+        self.selected.try_iter().last()
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.connection.lock().unwrap().cancel();
+    }
+}
+
+impl Plan {
+    fn poll(
+        &mut self,
+        state: &Mutex<Connection>,
+        port: u16,
+        discover: impl FnOnce() -> Option<Ipv4Addr>,
+    ) {
+        for i in 0..self.targets.len() {
+            let ip = self.targets[i].ip;
+            if self.attempt(i, ip, port, state) {
+                return;
+            }
+        }
+        if let Some(ip) = discover() {
+            for i in 0..self.targets.len() {
+                if self.targets[i].ip != ip && self.attempt(i, ip, port, state) {
+                    return;
                 }
             }
         }
-        thread::sleep(Duration::from_secs(3));
-    });
+    }
+
+    fn attempt(
+        &mut self,
+        index: usize,
+        ip: Ipv4Addr,
+        port: u16,
+        state: &Mutex<Connection>,
+    ) -> bool {
+        let target = &mut self.targets[index];
+        let addr = SocketAddr::from((ip, port));
+        if !lan(addr) {
+            return false;
+        }
+        if state.lock().unwrap().revision != self.revision {
+            return true;
+        }
+        let try_open = || -> Result<Channel> {
+            let socket = TcpStream::connect_timeout(&addr, Duration::from_millis(1200))?;
+            {
+                let mut conn = state.lock().unwrap();
+                if conn.revision != self.revision {
+                    return Err("Привязка изменена".into());
+                }
+                conn.socket = Some(socket.try_clone()?);
+            }
+            Channel::open(socket, &target.key, true)
+        };
+        let Ok(channel) = try_open() else {
+            let mut conn = state.lock().unwrap();
+            conn.socket = None;
+            if conn.revision == self.revision {
+                status(&target.status, "Нет связи · повтор автоматически");
+            }
+            return false;
+        };
+        // Only a completed Noise handshake can select a history. Notify BEFORE copying large files.
+        if self.last != Some(target.slot) {
+            if self.selected.send(target.slot).is_err() {
+                return true;
+            }
+            self.last = Some(target.slot);
+        }
+        target.ip = ip;
+        if exchange(channel, true, &target.store, &target.status).is_err() {
+            status(&target.status, "Соединение прервано");
+        }
+        state.lock().unwrap().socket = None;
+        self.targets.swap(0, index);
+        true
+    }
+}
+
+#[cfg(test)]
+mod roaming {
+    use super::*;
+    use crate::devices::waiting;
+
+    // Run a single reachable Windows host at a time. Both networks have exactly the same IP.
+    fn visit(plan: &mut Plan, pc: Store, key: [u8; 32], attempts: usize) -> Result<()> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = listener.local_addr()?.port();
+        let server = thread::spawn(move || -> Result<bool> {
+            for _ in 0..attempts {
+                if sync(listener.accept()?.0, &key, false, &pc, &waiting()).is_ok() {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        });
+        plan.poll(&Mutex::new(Connection::default()), port, || None);
+        assert!(server.join().unwrap()?);
+        Ok(())
+    }
+
+    #[test]
+    fn roam_home_office_home_at_same_ip() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let open = |name: &str| Store::open(root.path().join(name));
+        let home = open("home")?;
+        let office = open("office")?;
+        let mac_home = open("mac-home")?;
+        let mac_office = open("mac-office")?;
+        let personal = random();
+        let work = random();
+        let target = |slot, store, key| Target {
+            slot,
+            store,
+            key,
+            status: waiting(),
+            ip: Ipv4Addr::LOCALHOST,
+        };
+        let (selected, rx) = mpsc::channel();
+        let mut plan = Plan {
+            revision: 0,
+            targets: vec![
+                target(0, mac_home.clone(), personal),
+                target(1, mac_office.clone(), work),
+            ],
+            selected,
+            last: None,
+        };
+        mac_home.add_text("private")?;
+        office.add_text("business")?;
+        visit(&mut plan, home.clone(), personal, 1)?;
+        assert_eq!(rx.try_recv()?, 0);
+        let personal_id = home.list()?[0].id.clone();
+        visit(&mut plan, office.clone(), work, 2)?;
+        assert_eq!(rx.try_recv()?, 1);
+        assert_eq!(office.list()?.len(), 1);
+        assert!(!mac_office.data(&personal_id).exists());
+        let work_id = mac_office.list()?[0].id.clone();
+        mac_office.delete(&work_id)?;
+        mac_office.add_text("office offline")?;
+        mac_home.add_text("home offline")?;
+        visit(&mut plan, home.clone(), personal, 2)?;
+        assert_eq!(rx.try_recv()?, 0);
+        assert!(!home.removed(&work_id));
+        assert_eq!(home.list()?.len(), 2);
+        assert!(home
+            .list()?
+            .iter()
+            .all(|item| item.text == Some("private".into())
+                || item.text == Some("home offline".into())));
+        visit(&mut plan, office.clone(), work, 2)?;
+        assert_eq!(rx.try_recv()?, 1);
+        assert!(office.removed(&work_id));
+        assert_eq!(office.list()?.len(), 1);
+        assert_eq!(office.list()?[0].text.as_deref(), Some("office offline"));
+        assert!(!office.data(&personal_id).exists());
+        Ok(())
+    }
 }

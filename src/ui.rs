@@ -15,6 +15,7 @@ impl App {
         if self.settings && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.settings = false;
             self.confirm_reset = false;
+            self.close_editor();
         }
         CentralPanel::default()
             .frame(
@@ -48,11 +49,29 @@ impl App {
                 {
                     self.settings = false;
                     self.confirm_reset = false;
+                    self.close_editor();
                 }
                 ui.label(RichText::new("Настройки").font(bold(22.)));
             } else {
                 ui.image((self.graphics.mark.id(), Vec2::splat(34.)));
                 ui.label(RichText::new("Перекинь").font(bold(22.)));
+                if let Some(mac) = &self.computers {
+                    if mac.book.devices.len() > 1 {
+                        let name = &mac.book.devices[mac.book.active].name;
+                        let button = Button::new(RichText::new(name).color(p.accent))
+                            .fill(p.tint)
+                            .stroke(Stroke::NONE)
+                            .truncate();
+                        let width = (ui.available_width() - 272.).clamp(116., 160.);
+                        if ui
+                            .add_sized([width, 30.], button)
+                            .on_hover_text(format!("История · {name}"))
+                            .clicked()
+                        {
+                            self.settings = true;
+                        }
+                    }
+                }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if !self.settings
@@ -69,7 +88,14 @@ impl App {
                 {
                     ("Нет связи", p.secondary)
                 } else if msg == "Синхронизировано" {
-                    ("Синхронизировано", p.green)
+                    (
+                        if ui.available_width() < 165. {
+                            "На связи"
+                        } else {
+                            "Синхронизировано"
+                        },
+                        p.green,
+                    )
                 } else {
                     (msg.as_str(), p.accent)
                 };
@@ -121,11 +147,24 @@ impl App {
             })
             .font(bold(26.)),
         );
-        left.label(
-            RichText::new("Вставьте из буфера или перетащите файлы сюда")
-                .size(14.)
-                .color(p.secondary),
-        );
+        let tip = self
+            .computers
+            .as_ref()
+            .filter(|mac| mac.book.devices.len() > 1)
+            .map_or_else(
+                || "Вставьте из буфера или перетащите файлы сюда".to_owned(),
+                |mac| {
+                    format!(
+                        "Новые записи попадут в «{}»",
+                        mac.book.devices[mac.book.active].name
+                    )
+                },
+            );
+        left.scope(|ui| {
+            ui.set_width(area.width() - w - 36.);
+            ui.add(Label::new(RichText::new(&tip).size(14.).color(p.secondary)).truncate())
+                .on_hover_text(tip);
+        });
         left.add_space(9.);
         left.horizontal(|ui| {
             ui.spacing_mut().interact_size.y = 36.;
@@ -428,6 +467,7 @@ impl App {
     fn dialog(&mut self, ctx: &Context, p: Palette) {
         let mut close = false;
         let mut note = None;
+        let mut submit = false;
         let dialog = Modal::new(Id::new("dialog")).frame(p.panel().inner_margin(22));
         let response = dialog.show(ctx, |ui| {
             ui.set_width(410.);
@@ -441,19 +481,13 @@ impl App {
                 ui.with_layout(Layout::right_to_left(Align::Center),|ui| {
                     let button = primary(Button::new(RichText::new("Добавить").color(Color32::WHITE)));
                     if ui.add_enabled(!draft.is_empty(),button).clicked() {
-                        match self.store.add_text(draft) {
-                            Ok(()) => {
-                                note = Some("Текст добавлен".to_owned());
-                                close = true;
-                            },
-                            Err(e) => note = Some(e.to_string()),
-                        }
+                        submit=true;
                     }
                     close |= ui.button("Отмена").clicked();
                 });
             } else if let Some(id) = &self.remove {
                 ui.heading("Удалить на обоих устройствах?");
-                ui.label("Запись исчезнет из общей истории при синхронизации. Сохранённые вручную файлы останутся.");
+                ui.label("Запись исчезнет из этой истории при синхронизации. Сохранённые вручную файлы останутся.");
                 ui.with_layout(Layout::right_to_left(Align::Center),|ui| {
                     if ui.button(RichText::new("Удалить везде").color(p.danger)).clicked() {
                         if let Err(e) = self.store.delete(id) { note = Some(e.to_string()); }
@@ -463,6 +497,17 @@ impl App {
                 });
             }
         });
+        if submit {
+            if let Some(text) = &self.draft {
+                match self.add_text(text) {
+                    Ok(()) => {
+                        close = true;
+                        note = Some("Текст добавлен".into());
+                    }
+                    Err(e) => note = Some(e.to_string()),
+                }
+            }
+        }
         if let Some(message) = note {
             self.notify(message);
         }

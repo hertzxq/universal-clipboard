@@ -60,7 +60,7 @@ impl App {
                 });
             });
         if previous != self.preferences {
-            if let Err(e) = self.preferences.save(&self.store) {
+            if let Err(e) = self.preferences.save(&self.root) {
                 self.notify(format!("Не удалось сохранить настройки · {e}"));
             }
             if !self.preferences.previews {
@@ -71,27 +71,25 @@ impl App {
     }
 
     fn devices(&mut self, ui: &mut Ui, p: Palette) {
-        if let Some(pair) = &self.pair {
-            if let Some(ip) = pair.host {
-                ui.label(format!("Адрес ПК    {ip}"));
-            } else {
-                ui.colored_label(
-                    p.secondary,
-                    "Введите эти данные на Mac. Никому не показывайте код.",
-                );
-                ui.monospace(format!(
-                    "IPv4    {}",
-                    link::local_ip()
-                        .map(|x| x.to_string())
-                        .unwrap_or("см. ipconfig".into())
-                ));
-                ui.horizontal_wrapped(|ui| {
-                    ui.monospace(&pair.code);
-                    if ui.button("Копировать код").clicked() {
-                        ui.ctx().copy_text(pair.code.clone());
-                    }
-                });
-            }
+        if self.computers.is_some() {
+            self.computer_settings(ui, p);
+        } else if let Some(pair) = &self.pair {
+            ui.colored_label(
+                p.secondary,
+                "Введите эти данные на Mac. Никому не показывайте код.",
+            );
+            ui.monospace(format!(
+                "IPv4    {}",
+                link::local_ip()
+                    .map(|x| x.to_string())
+                    .unwrap_or("см. ipconfig".into())
+            ));
+            ui.horizontal_wrapped(|ui| {
+                ui.monospace(&pair.code);
+                if ui.button("Копировать код").clicked() {
+                    ui.ctx().copy_text(pair.code.clone());
+                }
+            });
             if self.confirm_reset {
                 ui.label("Сбросить привязку и закрыть приложение? История останется.");
                 ui.horizontal(|ui| {
@@ -114,37 +112,192 @@ impl App {
             {
                 self.confirm_reset = true;
             }
-        } else {
+        }
+    }
+    fn computer_settings(&mut self, ui: &mut Ui, p: Palette) {
+        let mac = self.computers.as_mut().unwrap();
+        let mut book = mac.book.clone();
+        if let Some(index) = mac.edit {
+            let current = book.devices.get(index);
+            let editing = current.is_some_and(|d| d.pair.is_some());
+            if mac.forget == Some(index) {
+                ui.label(format!(
+                    "Отвязать «{}»? История останется на Mac.",
+                    book.devices[index].name
+                ));
+                let mut forget = false;
+                let mut cancel = false;
+                ui.horizontal(|ui| {
+                    forget = ui
+                        .button(RichText::new("Отвязать ПК").color(p.danger))
+                        .clicked();
+                    cancel = ui.button("Отмена").clicked();
+                });
+                if cancel {
+                    mac.forget = None;
+                }
+                if forget {
+                    book.devices[index].pair = None;
+                    match self.apply_book(book, true) {
+                        Ok(()) => self.close_editor(),
+                        Err(e) => self.notify(e),
+                    }
+                }
+                return;
+            }
             ui.colored_label(
                 p.secondary,
-                "Введите адрес и код из раздела «Устройства» в настройках ПК.",
+                if editing {
+                    "Название видно только на этом Mac. Код и история сохранятся."
+                } else if current.is_none() {
+                    "У нового ПК будет отдельная история. Введите адрес и код из настроек ПК."
+                } else {
+                    "Введите адрес и код из настроек ПК. С этим ПК будет связана текущая история."
+                },
             );
             ui.horizontal(|ui| {
                 ui.add(
-                    TextEdit::singleline(&mut self.address)
-                        .desired_width(160.)
+                    TextEdit::singleline(&mut mac.name)
                         .margin(8)
-                        .hint_text(RichText::new("IPv4 компьютера").color(p.secondary)),
+                        .desired_width(185.)
+                        .char_limit(32)
+                        .hint_text("Название ПК"),
                 );
                 ui.add(
-                    TextEdit::singleline(&mut self.secret)
-                        .password(true)
-                        .desired_width(f32::INFINITY)
+                    TextEdit::singleline(&mut self.address)
                         .margin(8)
-                        .hint_text(RichText::new("Код подключения").color(p.secondary)),
+                        .desired_width(f32::INFINITY)
+                        .hint_text("IPv4 компьютера"),
                 );
             });
-            if ui
-                .add(primary(self.graphics.button(
-                    Icon::Check,
-                    "Связать и запомнить",
-                    Color32::WHITE,
-                )))
-                .clicked()
-            {
-                if let Err(e) = self.pair() {
+            if !editing {
+                ui.add(
+                    TextEdit::singleline(&mut self.secret)
+                        .margin(8)
+                        .desired_width(f32::INFINITY)
+                        .password(true)
+                        .hint_text("Код подключения"),
+                );
+            }
+            let mut save = false;
+            let mut cancel = false;
+            ui.horizontal_wrapped(|ui| {
+                let label = if editing {
+                    "Сохранить"
+                } else {
+                    "Связать и запомнить"
+                };
+                save = ui
+                    .add(primary(self.graphics.button(
+                        Icon::Check,
+                        label,
+                        Color32::WHITE,
+                    )))
+                    .clicked();
+                cancel = ui.button("Отмена").clicked();
+                if editing
+                    && ui
+                        .button(RichText::new("Отвязать ПК…").color(p.danger))
+                        .clicked()
+                {
+                    mac.forget = Some(index);
+                }
+            });
+            if cancel {
+                self.close_editor();
+            }
+            if save {
+                if let Err(e) = self.bind_device(index) {
                     self.notify(e);
                 }
+            }
+            return;
+        }
+        let many = book.devices.len() > 1;
+        let mut change = false;
+        let mut open = false;
+        for (index, device) in book.devices.iter().enumerate() {
+            let active = book.active == index;
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width() - 245.);
+                    ui.spacing_mut().item_spacing.y = 3.;
+                    let label = RichText::new(&device.name)
+                        .font(bold(15.))
+                        .color(if active { p.accent } else { p.text });
+                    ui.add(Label::new(label).truncate())
+                        .on_hover_text(&device.name);
+                    let ip = device
+                        .pair
+                        .as_ref()
+                        .and_then(|pair| pair.host)
+                        .map(|ip| ip.to_string())
+                        .unwrap_or("Без привязки".into());
+                    ui.label(RichText::new(ip).color(p.secondary).size(13.));
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .button(if device.pair.is_some() {
+                            "Изменить"
+                        } else {
+                            "Связать"
+                        })
+                        .clicked()
+                    {
+                        mac.edit = Some(index);
+                        mac.name = device.name.clone();
+                        self.address = device
+                            .pair
+                            .as_ref()
+                            .and_then(|pair| pair.host)
+                            .map(|ip| ip.to_string())
+                            .unwrap_or_default();
+                        self.secret.clear();
+                    }
+                    if active {
+                        ui.colored_label(p.accent, "Выбран");
+                    } else if ui
+                        .button("Открыть")
+                        .on_hover_text("Выбрать вручную и отключить автопереключение")
+                        .clicked()
+                    {
+                        book.active = index;
+                        book.auto = false;
+                        change = true;
+                        open = true;
+                    }
+                });
+            });
+        }
+        if many {
+            ui.separator();
+            let auto = book.auto;
+            toggle(ui, p, "Автопереключение между ПК", &mut book.auto);
+            change |= book.auto != auto;
+            let help = if book.auto {
+                "Mac выбирает доступный ПК. Без связи открыта последняя история. Кнопка «Открыть» переключает вручную и отключает автоматический выбор."
+            } else {
+                "Синхронизируется только выбранный ПК. У каждого компьютера своя история."
+            };
+            ui.colored_label(p.secondary, help);
+        }
+        if ui
+            .button(RichText::new("+  Добавить ПК").color(p.accent))
+            .clicked()
+        {
+            mac.edit = Some(book.devices.len());
+            mac.name = if !many {
+                "Рабочий ПК".into()
+            } else {
+                String::new()
+            };
+            self.address.clear();
+            self.secret.clear();
+        }
+        if change {
+            match self.apply_book(book, true) {
+                Ok(()) => self.settings = !open,
+                Err(e) => self.notify(e),
             }
         }
     }

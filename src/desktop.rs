@@ -124,6 +124,8 @@ impl Desktop {
             }
         }));
         let login = std::env::args_os().any(|v| v == "--autostart");
+        #[cfg(windows)]
+        let login = login || windows::tray_shortcut();
         #[cfg(target_os = "macos")]
         let login = login || mac::launched_at_login();
         Ok(Self {
@@ -140,6 +142,8 @@ impl Desktop {
     pub fn set_tray(&mut self, enabled: bool) -> Result<()> {
         if enabled != self.tray.is_some() {
             self.tray = if enabled { Some(create_tray()?) } else { None };
+            #[cfg(windows)]
+            windows::set_tray_commands(self.hwnd, enabled);
         }
         Ok(())
     }
@@ -162,6 +166,8 @@ impl Desktop {
 
     pub fn quit(&mut self, ctx: &Context) {
         self.quitting = true;
+        #[cfg(windows)]
+        windows::set_tray_commands(self.hwnd, false);
         ctx.send_viewport_cmd(ViewportCommand::Close);
         ctx.request_repaint();
         #[cfg(windows)]

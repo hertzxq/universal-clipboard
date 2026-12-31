@@ -129,6 +129,10 @@ impl App {
         let rows = store.list()?;
         let settings = fresh;
         let mut preferences = Preferences::load(&root);
+        #[cfg(windows)]
+        if desktop::windows::tray_shortcut() {
+            preferences.tray = true;
+        }
         let mut desktop = desktop::Desktop::new(cc, &root.0, fresh)?;
         let mut note = None;
         if let Err(e) = desktop.set_tray(preferences.tray) {
@@ -317,6 +321,10 @@ fn run() -> Result<()> {
     match lock.try_lock() {
         Ok(()) => (),
         Err(fs::TryLockError::WouldBlock) => {
+            #[cfg(windows)]
+            if desktop::windows::tray_shortcut() {
+                return Ok(());
+            }
             if env::args_os().any(|v| v == "--autostart") {
                 return Ok(());
             }

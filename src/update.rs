@@ -214,8 +214,12 @@ fn install(ready: &Ready) -> Result<()> {
     let backup = dir.path().join("previous");
     let res = swap(&current, &next, &backup, || {
         let mut cmd = Command::new(&exe);
-        cmd.args(env::args_os().skip(1).filter(|v| v != "--autostart"))
-            .env("PEREKIN_RESTART", "1");
+        cmd.args(
+            env::args_os()
+                .skip(1)
+                .filter(|v| v != "--autostart" && v != "--tray"),
+        )
+        .env("PEREKIN_RESTART", "1");
         cmd.spawn().map(|_| ())
     });
     if res.is_err() && backup.exists() {

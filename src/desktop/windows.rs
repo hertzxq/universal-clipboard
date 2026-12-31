@@ -6,7 +6,53 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, IsIconic, PostMessageW, SetForegroundWindow, ShowWindowAsync,
     SW_RESTORE, SW_SHOW, WM_PAINT,
 };
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+    UI::{
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        WindowsAndMessaging::{
+            ShowWindow, SC_MINIMIZE, SW_HIDE, WM_CLOSE, WM_NCDESTROY, WM_SYSCOMMAND,
+        },
+    },
+};
 use winreg::{enums::*, RegKey};
+
+// Older custom Windows shortcuts explicitly request the tray, independently
+// of the installer's --autostart flag and the saved preference.
+pub fn tray_shortcut() -> bool {
+    env::args_os().any(|arg| arg == "--tray")
+}
+
+// Minimized windows may stop receiving eframe redraws. Handle the native
+// command before that happens, and only while there is a working tray icon.
+pub fn set_tray_commands(handle: isize, enabled: bool) {
+    // SAFETY: called on the window thread. The subclass owns no Rust data.
+    unsafe {
+        if enabled {
+            SetWindowSubclass(handle as HWND, Some(tray_proc), 1, 0);
+        } else {
+            RemoveWindowSubclass(handle as HWND, Some(tray_proc), 1);
+        }
+    }
+}
+
+unsafe extern "system" fn tray_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    if msg == WM_CLOSE || (msg == WM_SYSCOMMAND && wp as u32 & 0xfff0 == SC_MINIMIZE) {
+        ShowWindow(hwnd, SW_HIDE);
+        return 0;
+    }
+    if msg == WM_NCDESTROY {
+        RemoveWindowSubclass(hwnd, Some(tray_proc), id);
+    }
+    DefSubclassProc(hwnd, msg, wp, lp)
+}
 
 // This is the same per-user entry as the installer. Never add a second one.
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";

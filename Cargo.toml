@@ -33,5 +33,5 @@ winresource = "0.1.34"
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 winreg = "0.55"
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
 windows = { version = "0.58", features = ["Data_Pdf", "Storage_FileProperties", "Storage_Streams", "Foundation", "Win32_System_WinRT"] }

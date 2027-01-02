@@ -1,10 +1,18 @@
 //! AppKit calls stay on the main thread, alongside winit's event loop.
 use super::Login;
 use crate::store::Result;
-use objc2::{available, rc::Retained, MainThreadMarker};
-use objc2_app_kit::NSApplication;
+use objc2::{
+    available,
+    rc::Retained,
+    runtime::{AnyObject, Sel},
+    sel, MainThreadMarker,
+};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy as Policy, NSView, NSWindow, NSWindowButton,
+};
 use objc2_foundation::NSAppleEventManager;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 pub fn launched_at_login() -> bool {
     // winit creates the app during applicationDidFinishLaunching. The Apple event
@@ -16,16 +24,121 @@ pub fn launched_at_login() -> bool {
         .is_some_and(|d| d.enumCodeValue() == u32::from_be_bytes(*b"lgit"))
 }
 
-pub fn hide() {
-    // Hide the application instead of ordering its only window out. Clicking
-    // the Dock icon can then bring it back even without using the status menu.
-    // eframe orders the window front at the end of the first render, so
-    // dispatch after that render, also for automatic launches.
-    dispatch2::DispatchQueue::main().exec_async(|| application().hide(None));
+struct ButtonAction {
+    target: Option<Retained<AnyObject>>,
+    action: Option<Sel>,
 }
 
-pub fn show() {
-    application().unhide(None);
+pub struct MainWindow {
+    window: Retained<NSWindow>,
+    original: Option<ButtonAction>,
+    after_restore: Option<AfterRestore>,
+}
+
+enum AfterRestore {
+    Hide,
+    Show,
+}
+
+impl MainWindow {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Result<Self> {
+        let handle = cc.window_handle()?;
+        let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+            return Err("Не найдено окно macOS".into());
+        };
+        // SAFETY: AppKit's handle is the root NSView. We borrow it on the
+        // main thread during creation and keep only its retained NSWindow.
+        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+        let window = view.window().ok_or("Не найдено главное окно")?;
+        Ok(Self {
+            window,
+            original: None,
+            after_restore: None,
+        })
+    }
+
+    pub fn menu_only(&mut self, enabled: bool) -> Result<()> {
+        // LSUIElement prevents a temporary Dock icon on launch. Promote to
+        // Regular whenever there is no working status item.
+        let app = application();
+        let policy = if enabled {
+            Policy::Accessory
+        } else {
+            Policy::Regular
+        };
+        let visible = self.window.isVisible();
+        if app.activationPolicy() != policy && !app.setActivationPolicy(policy) {
+            return Err("Не удалось изменить отображение в Dock".into());
+        }
+        if let Some(button) = self
+            .window
+            .standardWindowButton(NSWindowButton::MiniaturizeButton)
+        {
+            if enabled && self.original.is_none() {
+                self.original = Some(ButtonAction {
+                    target: button.target(),
+                    action: button.action(),
+                });
+                // SAFETY: orderOut: is an NSWindow action accepting the sender.
+                // Unlike miniaturize:, it never creates a thumbnail in the Dock.
+                unsafe {
+                    button.setTarget(Some(&self.window));
+                    button.setAction(Some(sel!(orderOut:)));
+                }
+            } else if !enabled {
+                if let Some(old) = self.original.take() {
+                    // SAFETY: restore the target and selector from this very button.
+                    unsafe {
+                        button.setTarget(old.target.as_deref());
+                        button.setAction(old.action);
+                    }
+                }
+            }
+        }
+        if visible {
+            self.show();
+        }
+        Ok(())
+    }
+
+    pub fn show(&mut self) {
+        let app = application();
+        app.unhide(None);
+        if self.window.isMiniaturized() {
+            self.after_restore = Some(AfterRestore::Show);
+            self.window.deminiaturize(None);
+        } else {
+            self.after_restore = None;
+        }
+        self.window.makeKeyAndOrderFront(None);
+        if available!(macos = 14.0) {
+            app.activate();
+        } else {
+            #[allow(deprecated)]
+            app.activateIgnoringOtherApps(true);
+        }
+    }
+
+    pub fn hide_requested(&mut self, ctx: &eframe::egui::Context) -> bool {
+        use eframe::egui::{Key, Modifiers};
+        // Other system actions (such as a title-bar double click) can bypass
+        // the button. AppKit restores asynchronously. Ordering the window
+        // out before that finishes makes it reappear after the animation.
+        if self.window.isMiniaturized() {
+            if self.after_restore.is_none() {
+                self.after_restore = Some(AfterRestore::Hide);
+                self.window.deminiaturize(None);
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            return false;
+        }
+        if matches!(self.after_restore.take(), Some(AfterRestore::Hide)) {
+            return true;
+        }
+        ctx.input_mut(|i| {
+            i.consume_key(Modifiers::COMMAND, Key::M) || i.consume_key(Modifiers::COMMAND, Key::W)
+        })
+    }
 }
 
 fn application() -> Retained<NSApplication> {

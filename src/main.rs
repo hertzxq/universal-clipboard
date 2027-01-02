@@ -136,6 +136,7 @@ impl App {
         let mut desktop = desktop::Desktop::new(cc, &root.0, fresh)?;
         let mut note = None;
         if let Err(e) = desktop.set_tray(preferences.tray) {
+            desktop.set_tray(false)?;
             preferences.tray = false;
             note = Some((format!("Не удалось показать значок · {e}"), Instant::now()));
         }

@@ -19,11 +19,11 @@ sha2 = "0.10"
 semver = "1"
 tempfile = "3"
 tray-icon = { version = "0.26.1", default-features = false }
+raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-dispatch2 = "0.3"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSRunningApplication", "libc", "NSView", "NSWindow", "NSControl", "NSButton"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "objc2-core-services"] }
 objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
 
@@ -31,7 +31,6 @@ objc2-service-management = { version = "0.3.2", default-features = false, featur
 winresource = "0.1.34"
 
 [target.'cfg(windows)'.dependencies]
-raw-window-handle = "0.6"
 winreg = "0.55"
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
 windows = { version = "0.58", features = ["Data_Pdf", "Storage_FileProperties", "Storage_Streams", "Foundation", "Win32_System_WinRT"] }

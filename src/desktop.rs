@@ -78,6 +78,8 @@ pub struct Desktop {
     login: Option<(Instant, std::result::Result<Login, String>)>,
     #[cfg(windows)]
     hwnd: isize,
+    #[cfg(target_os = "macos")]
+    window: mac::MainWindow,
 }
 
 impl Desktop {
@@ -136,14 +138,24 @@ impl Desktop {
             login: None,
             #[cfg(windows)]
             hwnd,
+            #[cfg(target_os = "macos")]
+            window: mac::MainWindow::new(cc)?,
         })
     }
 
     pub fn set_tray(&mut self, enabled: bool) -> Result<()> {
-        if enabled != self.tray.is_some() {
-            self.tray = if enabled { Some(create_tray()?) } else { None };
-            #[cfg(windows)]
+        // Keep at least one entry point available throughout a live toggle.
+        let new_icon = (enabled && self.tray.is_none())
+            .then(create_tray)
+            .transpose()?;
+        #[cfg(target_os = "macos")]
+        self.window.menu_only(enabled)?;
+        #[cfg(windows)]
+        if self.tray.is_some() != enabled {
             windows::set_tray_commands(self.hwnd, enabled);
+        }
+        if !enabled || new_icon.is_some() {
+            self.tray = new_icon;
         }
         Ok(())
     }
@@ -182,25 +194,32 @@ impl App {
         }
         let close = ctx.input(|i| i.viewport().close_requested());
         let startup = std::mem::take(&mut self.desktop.hide_on_start);
-        if self.desktop.tray.is_some() && (close || startup) {
-            if close {
-                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            }
-            #[cfg(target_os = "macos")]
-            mac::hide();
-            #[cfg(windows)]
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        if self.desktop.tray.is_none() {
+            return;
+        }
+        if close {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        }
+        let mut hide = close || startup;
+        #[cfg(target_os = "macos")]
+        {
+            hide |= self.desktop.window.hide_requested(ctx);
         }
         while let Ok(action) = self.desktop.actions.try_recv() {
             if action == Action::Quit {
                 self.desktop.quit(ctx);
-                break;
+                return;
             }
+            // A menu action wins over a pending minimize in the same frame.
+            hide = false;
             #[cfg(target_os = "macos")]
-            mac::show();
-            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            self.desktop.window.show();
+            #[cfg(windows)]
+            {
+                ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            }
             if action == Action::Settings {
                 if self.draft.is_some() || self.remove.is_some() {
                     self.notify("Сначала завершите действие в открытом окне");
@@ -210,6 +229,9 @@ impl App {
                     self.desktop.login = None;
                 }
             }
+        }
+        if hide {
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
     }
 }
